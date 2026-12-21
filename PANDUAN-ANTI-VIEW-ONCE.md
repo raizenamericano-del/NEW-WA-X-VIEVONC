@@ -89,6 +89,29 @@ Atau `WA_BROWSER=chrome` bila ingin sidik perangkat web (view-once bisa gagal).
   "Media sekali-lihat ditahan WhatsApp" + notifikasi, jadi pesan tidak hilang
   diam-diam.
 
+### Kode pairing & mode Android (baikan "bad request")
+
+WhatsApp **menolak** permintaan kode pairing (`bad-request`) bila field
+`companion_platform_display` tidak kanonik — dan tuple Android bawaan Baileys
+menghasilkan `Android (13)` yang ditolak (Baileys issue #3210). Repo ini sudah
+menyertakan patch otomatis (`scripts/patch-pairing-platform.mjs`, dijalankan
+saat install/build/start):
+
+- IQ permintaan kode pairing mengirim identitas tampilan kanonik
+  `Chrome (Ubuntu)` yang diterima WhatsApp.
+- **Identitas asli tetap Android** di registration node
+  (`PlatformType.ANDROID_PHONE`) — jadi media view-once tetap diterima utuh.
+
+**Bila kode pairing gagal / "Terlalu banyak upaya" di HP:**
+
+1. WhatsApp membatasi percobaan kode — **tunggu 5–10 menit** sebelum mencoba
+   lagi (setelah banyak gagal, bisa perlu ~1 jam).
+2. Nomor yang diisi **harus nomor akun WhatsApp di HP** yang melakukan
+   persetujuan (format `628…`).
+3. Kalau sesi stuck status *Error*, klik **Minta Kode Pairing** lagi — residu
+   percobaan gagal otomatis dibersihkan. Masih bandel? **Hapus sesi & buat
+   baru** (auth state bersih).
+
 ## 5. API terkait
 
 | Endpoint                                   | Method | Fungsi                                  |
@@ -116,6 +139,8 @@ Contoh PATCH:
 | Gejala                                              | Solusi                                                |
 | --------------------------------------------------- | ----------------------------------------------------- |
 | View-once muncul "ditahan WhatsApp"                 | Set `WA_BROWSER=android`, **pair ulang**               |
+| Kode pairing error **bad-request**                  | Sudah di-patch otomatis — update kode, tunggu beberapa menit bila tadi berkali-kali gagal, lalu Minta Kode lagi |
+| HP menolak "Terlalu banyak upaya"                   | Rate limit WhatsApp — tunggu 5–10 menit (bisa ~1 jam) |
 | Forward tidak terkirim                              | Cek nomor tujuan (format `628…`), sesi `connected`     |
 | Pesan dobel terforward                              | Tidak akan terjadi — log dicek per pesan (idempotent)  |
 | Mode android ditolak (Business)                     | Gunakan akun WA biasa, atau `WA_BROWSER=chrome`        |

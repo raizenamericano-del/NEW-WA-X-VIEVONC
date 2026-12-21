@@ -202,6 +202,27 @@ function resolveBrowser(): [string, string, string] {
   return Browsers.android('13') as [string, string, string]
 }
 
+/** Error rate-limit dari WhatsApp saat minta kode pairing (tidak sembuh dalam detik). */
+function isPairingRateLimit(error: unknown) {
+  const text = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  return /rate|overlimit|too many|429/.test(text)
+}
+
+/** Terjemahkan error pairing menjadi pesan yang bisa ditindaklanjuti user. */
+function describePairingError(raw: string) {
+  const text = raw.toLowerCase()
+  if (/rate|overlimit|too many|429/.test(text)) {
+    return 'Terlalu banyak permintaan kode pairing — tunggu 5-10 menit lalu coba lagi (WhatsApp membatasi jumlah percobaan).'
+  }
+  if (/bad.?request/.test(text)) {
+    return 'WhatsApp menolak permintaan pairing (bad-request). Nomor harus akun WA yang ada di HP, dan bila tadi sudah berkali-kali gagal tunggu beberapa menit dulu. Detail: ' + raw
+  }
+  if (/connection|closed|timed|timeout/.test(text)) {
+    return 'Koneksi ke WhatsApp belum siap — tunggu beberapa detik lalu coba lagi. Detail: ' + raw
+  }
+  return `Gagal mendapatkan kode pairing: ${raw}`
+}
+
 /** Label singkat untuk log forward (tipe pesan + preview). */
 function forwardPreview(type: string, text: string | null): string {
   const icon: Record<string, string> = {
@@ -1121,6 +1142,18 @@ class SessionManager {
       logger.info({ sessionId }, 'pairing code re-requested — reusing existing socket')
     }
 
+    // Bersihkan sisa percobaan pairing yang gagal. requestPairingCode menulis
+    // creds.me + creds.pairingCode SEBELUM hasil server diterima — residu yang
+    // tertinggal (proses restart di tengah percobaan) membuat percobaan
+    // berikutnya selalu ditolak (attempt N meracuni attempt N+1).
+    const creds = sock.authState.creds
+    if (!creds.registered && (creds.pairingCode || creds.me)) {
+      logger.info({ sessionId }, 'membersihkan residu pairing sebelumnya')
+      creds.pairingCode = undefined
+      creds.me = undefined
+      sock.ev.emit('creds.update', creds)
+    }
+
     await this.setStatus(sessionId, 'pairing', { lastError: null })
 
     // Wait until the underlying websocket is actually open before asking for
@@ -1153,13 +1186,17 @@ class SessionManager {
       } catch (error) {
         lastError = error
         logger.warn({ error, attempt, sessionId }, 'requestPairingCode failed')
-        await delay(1500 * attempt)
+        // Rate limit WhatsApp tidak sembuh dalam hitungan detik — berhenti
+        // lebih awal supaya tidak memperparah pembatasan.
+        if (isPairingRateLimit(error)) break
+        await delay(2000 * attempt)
       }
     }
 
-    const message = lastError instanceof Error ? lastError.message : String(lastError)
+    const raw = lastError instanceof Error ? lastError.message : String(lastError)
+    const message = describePairingError(raw)
     await this.setStatus(sessionId, 'error', { lastError: message })
-    throw new Error(`Failed to get pairing code: ${message}`)
+    throw new Error(message)
   }
 
   private async waitForSocketOpen(sock: WASocket, timeoutMs: number) {
